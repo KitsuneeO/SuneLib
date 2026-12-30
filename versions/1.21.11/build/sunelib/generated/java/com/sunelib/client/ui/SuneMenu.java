@@ -87,6 +87,11 @@ public final class SuneMenu {
     private static final float SWATCH_H = 14.3f;
     private static final float SWATCH_RATIO = 1.9f;
     private static final float COLOR_BAND_H = 24f;
+    private static final float COLOR_PALETTE_BAND_H = 60f;
+    private static final float COLOR_TOP_H = 25.5f;
+    private static final float COLOR_SWATCH_SIZE = 11f;
+    private static final float COLOR_SWATCH_GAP = 3.5f;
+    private static final int COLOR_PALETTE_COLS = 10;
     private static final float CHOICE_ROW_RATIO = 1.4f;
     private static final float SCROLLBAR_W = 2.5f;
     private static final float SCROLLBAR_GUTTER = 6f;
@@ -102,6 +107,11 @@ public final class SuneMenu {
     private int textCaret;
     private SuneOption listeningKey;
     private SuneOption expandedColor;
+    private SuneOption hexEditing;
+    private String hexBuffer = "";
+    private int hexCaret;
+    private boolean hexSelectAll;
+    private int hexOriginalRgb;
     private SuneOption draggingOption;
     private int draggingChannel = -2; // -2 idle, -1 main slider, 0..2 RGB channels
     private SuneOption pressedToggle;
@@ -327,7 +337,7 @@ public final class SuneMenu {
     }
 
     public boolean isEditingText() {
-        return editingText != null || searchEditing;
+        return editingText != null || searchEditing || hexEditing != null;
     }
 
     public boolean isListeningKey() {
@@ -336,6 +346,7 @@ public final class SuneMenu {
 
     /** Saves the active config if dirty and stops any pending edit. Safe to call more than once. */
     public void onClose() {
+        finishHexEdit(true, false);
         editingText = null;
         listeningKey = null;
         draggingOption = null;
@@ -1081,9 +1092,13 @@ public final class SuneMenu {
         }
         rm.colorOpen = colorOpen;
         rm.colorExpand = expand;
-        rm.colorExtra = expand > 0.005f ? (COLOR_BAND_H + 2f) * u * expand : 0f;
+        rm.colorExtra = expand > 0.005f ? (colorBandHeight(option) + 2f) * u * expand : 0f;
         rm.rowH = rm.rowBase + rm.padV + rm.colorExtra + rm.descH;
         return rm;
+    }
+
+    private static float colorBandHeight(SuneOption option) {
+        return option.hasPalettePicker() ? COLOR_PALETTE_BAND_H : COLOR_BAND_H;
     }
 
     private void drawRow(RowMetrics rm, float rowY, float rowW, float descWidth) {
@@ -1463,6 +1478,12 @@ public final class SuneMenu {
 
     private static final int[] CHANNEL_LABEL_COLORS = {0xFFFF9AA8, 0xFF8CE99A, 0xFF8FB8FF};
     private static final int[] CHANNEL_FILL_COLORS = {0xFFFF6B7A, 0xFF4ADE80, 0xFF60A5FA};
+    private static final int[] COLOR_PRESETS = {
+            0xFFFFFF, 0xD4D4D4, 0x919191, 0x4A4A4A, 0x000000,
+            0xFF4D4D, 0xFF9A3C, 0xFFE04D, 0x9BE564, 0x4CD964,
+            0x4DE8C2, 0x4DE1FF, 0x4D8DFF, 0x6C5CE7, 0xB36BFF,
+            0xFF4DE1, 0xFF6FAE, 0xFF7A7A, 0xA9714B, 0x2E8B8B
+    };
 
     private void drawColor(OptionView v, RowMetrics rm, SuneOption option, float controlRight,
                            float rowX, float rowW, float rowY, float centerY, float hv) {
@@ -1500,67 +1521,138 @@ public final class SuneMenu {
         if (rm.colorExpand > 0.01f) {
             float ex = rm.colorExpand;
             float bandTop = rowY + rm.padV * 0.5f + rm.rowBase;
-            float bandH = COLOR_BAND_H * u * ex;
-            float bandCenterY = bandTop + (COLOR_BAND_H * 0.5f) * u;
+            float bandHeight = colorBandHeight(option);
+            float bandH = bandHeight * u * ex;
             GlassRenderer.pushClip(rowX, bandTop, rowX + rowW, bandTop + bandH);
             float availX = rowX + ROW_PAD_X * u;
             float availW = rowW - 2f * ROW_PAD_X * u;
-            float gap = 8f * u;
-            float blockW = Math.max(30f * u, (availW - 2f * gap) / 3f);
-            int[] values = {(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF};
-            String[] names = {"R", "G", "B"};
-            float labelSize = 10f * u;
-            float valueSize = 10f * u;
-            float miniKnobH = 8f * u;
-            float miniTrackH = 3.5f * u;
-            float travelInset = miniKnobH * 0.5f * KNOB_RATIO;
-            float blockStep = blockW + gap;
-            for (int c = 0; c < 3; c++) {
-                float bx = availX + c * blockStep;
-                text(names[c], bx, GlassText.topForCapCenter(bandCenterY, GlassText.BOLD, labelSize), labelSize, GlassText.BOLD, withAlpha(CHANNEL_LABEL_COLORS[c], ex));
-                String valStr = Integer.toString(values[c]);
-                float vw = GlassText.width(valStr, GlassText.MEDIUM, valueSize);
-                text(valStr, bx + blockW - vw, GlassText.topForCapCenter(bandCenterY, GlassText.MEDIUM, valueSize), valueSize, GlassText.MEDIUM, withAlpha(SECONDARY, ex * 0.55f));
-                float tx0 = bx + 11f * u;
-                float tx1 = bx + blockW - Math.max(vw, 20f * u) - 5f * u;
-                if (tx1 - tx0 < 12f * u) {
-                    v.channelTrack[c] = new Rect(tx0, bandCenterY - 8f * u, Math.max(4f * u, tx1 - tx0), 16f * u);
-                    v.channelMin[c] = tx0 + travelInset;
-                    v.channelMax[c] = tx0 + travelInset;
-                    continue;
+            if (option.hasPalettePicker()) {
+                float topY = bandTop + 4f * u;
+                float topH = COLOR_TOP_H * u;
+                float fieldH = 16f * u;
+                float fieldW = Math.min(96f * u, Math.max(60f * u, availW * 0.24f));
+                float fieldX = availX;
+                float fieldY = topY + (topH - fieldH) * 0.5f;
+                boolean hexActive = hexEditing == option;
+                String displayHex = hexActive ? hexBuffer : hex;
+                flat(fieldX, fieldY, fieldW, fieldH, fieldH * 0.5f * optCorner, WHITE,
+                        (hexActive ? 0.14f : 0.08f + 0.03f * hv) * ex,
+                        WHITE, (hexActive ? 0.34f : 0.13f + 0.07f * hv) * ex, 0.50f)
+                        .accent(accent, (hexActive ? 0.40f : 0.05f + 0.08f * hv) * ex);
+                float hexTextSize = 10f * u;
+                float hexTextX = fieldX + TEXT_INSET * u;
+                float hexAvail = Math.max(6f, fieldW - 2f * TEXT_INSET * u);
+                float hexCenterY = fieldY + fieldH * 0.5f;
+                String shownHex = GlassText.fit(displayHex.isEmpty() ? "#" : displayHex, GlassText.REGULAR, hexTextSize, hexAvail);
+                text(shownHex, hexTextX, GlassText.topForCapCenter(hexCenterY, GlassText.REGULAR, hexTextSize),
+                        hexTextSize, GlassText.REGULAR, withAlpha(hexActive ? LABEL : SECONDARY, ex));
+                if (hexActive && (time * 1.6f) % 1f < 0.6f) {
+                    int caret = Math.max(0, Math.min(displayHex.length(), hexCaret));
+                    float caretOff = GlassText.width(displayHex.substring(0, caret), GlassText.REGULAR, hexTextSize);
+                    float caretX = hexTextX + Math.min(hexAvail - 1.5f * u, caretOff);
+                    flat(caretX, hexCenterY - 5.5f * u, Math.max(1f * u, 1.1f * u), 11f * u, 0.5f * u,
+                            WHITE, 0.9f * ex, WHITE, 0f, 0.30f);
                 }
-                boolean cDrag = draggingChannel == c && draggingOption == option;
-                String ck = config.modId() + "/" + option.id() + ":c" + c;
-                float cTarget = values[c] / 255f;
-                SliderAnim ca = sliderAnims.computeIfAbsent(ck, k -> new SliderAnim(cTarget));
-                ca.pos.step(cTarget, cDrag ? 320f : 200f, cDrag ? 32f : 22f, dt);
-                ca.press = approach(ca.press, cDrag ? 1f : 0f, cDrag ? 26f : 14f);
-                float frac = clamp(ca.pos.value, 0f, 1f);
-                float travelMin = tx0 + travelInset;
-                float travelMax = Math.max(travelMin, tx1 - travelInset);
-                float kc = travelMin + (travelMax - travelMin) * frac;
-                float trackY = bandCenterY - miniTrackH * 0.5f;
-                float mKnobH = miniKnobH + 2.4f * u * ca.press;
-                float mKnobW = miniKnobH * KNOB_RATIO * (1f + 0.2f * ca.press);
-                flat(tx0, trackY, tx1 - tx0, miniTrackH, miniTrackH * 0.5f * optCorner, WHITE, 0.10f * ex, WHITE, 0.10f * ex, 0.15f);
-                float fillW = Math.max(miniTrackH, kc - tx0);
-                flat(tx0, trackY, Math.min(fillW, tx1 - tx0), miniTrackH, miniTrackH * 0.5f * optCorner,
-                        CHANNEL_FILL_COLORS[c], 0.88f * ex, WHITE, 0.16f * ex, 0.30f);
-                GlassRenderer.add(kc - mKnobW * 0.5f, bandCenterY - mKnobH * 0.5f, mKnobW, mKnobH, mKnobH * 0.5f * optCorner,
-                                0xF4F7FD, (0.88f - 0.42f * ca.press) * ex)
-                        .refraction(1.0f + 0.6f * ca.press, 0.18f, 4f * u)
-                        .rim(1.0f * ex)
-                        .shadow(0.30f * ex, 2.5f * u, 1.2f * u)
-                        .sheen(0.88f * ex)
-                        .edge(0x000000, 0.35f * ex)
-                        .edgeWidth(0.8f * u)
-                        .accent(CHANNEL_FILL_COLORS[c], (cDrag ? 0.45f : 0.15f) * ex)
-                        .tone(0.75f);
-                v.channelTrack[c] = new Rect(tx0 - 3f * u, bandCenterY - 9f * u, (tx1 - tx0) + 6f * u, 18f * u);
-                v.channelMin[c] = travelMin;
-                v.channelMax[c] = travelMax;
+                v.hexField = new Rect(fieldX, fieldY, fieldW, fieldH);
+
+                float paletteX = fieldX + fieldW + 12f * u;
+                float sw = COLOR_SWATCH_SIZE * u;
+                float sgap = COLOR_SWATCH_GAP * u;
+                boolean insideView = my >= scrollTop && my <= scrollBottom
+                        && mx >= contentX && mx <= contentX + contentW && !mouseCoveredByPopover;
+                String key = config.modId() + "/" + option.id();
+                for (int i = 0; i < COLOR_PRESETS.length; i++) {
+                    int col = i % COLOR_PALETTE_COLS;
+                    int row = i / COLOR_PALETTE_COLS;
+                    float psx = paletteX + col * (sw + sgap);
+                    float psy = topY + row * (sw + sgap);
+                    Rect presetRect = new Rect(psx, psy, sw, sw);
+                    v.paletteRects[i] = presetRect;
+                    boolean presetHover = insideView && presetRect.contains(mx, my);
+                    float phv = hover("pal:" + key + ":" + i, presetHover);
+                    int preset = COLOR_PRESETS[i];
+                    boolean selected = preset == rgb;
+                    float size = sw + 1.6f * u * phv;
+                    float px = psx + (sw - size) * 0.5f;
+                    float py = psy + (sw - size) * 0.5f;
+                    GlassRenderer.add(px, py, size, size, size * 0.28f * optCorner, preset, 0.94f * ex)
+                            .refraction(1.0f, 0.16f, 4f * u)
+                            .rim(0.95f * ex)
+                            .shadow((0.28f + 0.12f * phv) * ex, 2.4f * u, 1.2f * u)
+                            .sheen(0.85f * ex)
+                            .edge(selected ? WHITE : 0x000000, (selected ? 0.85f : 0.45f) * ex)
+                            .edgeWidth(0.9f * u)
+                            .accent(preset, (selected ? 0.60f : 0.20f + 0.25f * phv) * ex)
+                            .tone(0.75f);
+                }
+
+                float bandCenterY = topY + topH + 2f * u + 12f * u;
+                drawColorChannels(v, option, rgb, availX, availW, bandCenterY, ex);
+            } else {
+                float bandCenterY = bandTop + (bandHeight * 0.5f) * u;
+                drawColorChannels(v, option, rgb, availX, availW, bandCenterY, ex);
             }
             GlassRenderer.popClip();
+        }
+    }
+
+    private void drawColorChannels(OptionView v, SuneOption option, int rgb, float availX, float availW,
+                                   float bandCenterY, float ex) {
+        float u = this.u;
+        float gap = 8f * u;
+        float blockW = Math.max(30f * u, (availW - 2f * gap) / 3f);
+        int[] values = {(rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF};
+        String[] names = {"R", "G", "B"};
+        float labelSize = 10f * u;
+        float valueSize = 10f * u;
+        float miniKnobH = 8f * u;
+        float miniTrackH = 3.5f * u;
+        float travelInset = miniKnobH * 0.5f * KNOB_RATIO;
+        float blockStep = blockW + gap;
+        for (int c = 0; c < 3; c++) {
+            float bx = availX + c * blockStep;
+            text(names[c], bx, GlassText.topForCapCenter(bandCenterY, GlassText.BOLD, labelSize), labelSize, GlassText.BOLD, withAlpha(CHANNEL_LABEL_COLORS[c], ex));
+            String valStr = Integer.toString(values[c]);
+            float vw = GlassText.width(valStr, GlassText.MEDIUM, valueSize);
+            text(valStr, bx + blockW - vw, GlassText.topForCapCenter(bandCenterY, GlassText.MEDIUM, valueSize), valueSize, GlassText.MEDIUM, withAlpha(SECONDARY, ex * 0.55f));
+            float tx0 = bx + 11f * u;
+            float tx1 = bx + blockW - Math.max(vw, 20f * u) - 5f * u;
+            if (tx1 - tx0 < 12f * u) {
+                v.channelTrack[c] = new Rect(tx0, bandCenterY - 8f * u, Math.max(4f * u, tx1 - tx0), 16f * u);
+                v.channelMin[c] = tx0 + travelInset;
+                v.channelMax[c] = tx0 + travelInset;
+                continue;
+            }
+            boolean cDrag = draggingChannel == c && draggingOption == option;
+            String ck = config.modId() + "/" + option.id() + ":c" + c;
+            float cTarget = values[c] / 255f;
+            SliderAnim ca = sliderAnims.computeIfAbsent(ck, k -> new SliderAnim(cTarget));
+            ca.pos.step(cTarget, cDrag ? 320f : 200f, cDrag ? 32f : 22f, dt);
+            ca.press = approach(ca.press, cDrag ? 1f : 0f, cDrag ? 26f : 14f);
+            float frac = clamp(ca.pos.value, 0f, 1f);
+            float travelMin = tx0 + travelInset;
+            float travelMax = Math.max(travelMin, tx1 - travelInset);
+            float kc = travelMin + (travelMax - travelMin) * frac;
+            float trackY = bandCenterY - miniTrackH * 0.5f;
+            float mKnobH = miniKnobH + 2.4f * u * ca.press;
+            float mKnobW = miniKnobH * KNOB_RATIO * (1f + 0.2f * ca.press);
+            flat(tx0, trackY, tx1 - tx0, miniTrackH, miniTrackH * 0.5f * optCorner, WHITE, 0.10f * ex, WHITE, 0.10f * ex, 0.15f);
+            float fillW = Math.max(miniTrackH, kc - tx0);
+            flat(tx0, trackY, Math.min(fillW, tx1 - tx0), miniTrackH, miniTrackH * 0.5f * optCorner,
+                    CHANNEL_FILL_COLORS[c], 0.88f * ex, WHITE, 0.16f * ex, 0.30f);
+            GlassRenderer.add(kc - mKnobW * 0.5f, bandCenterY - mKnobH * 0.5f, mKnobW, mKnobH, mKnobH * 0.5f * optCorner,
+                            0xF4F7FD, (0.88f - 0.42f * ca.press) * ex)
+                    .refraction(1.0f + 0.6f * ca.press, 0.18f, 4f * u)
+                    .rim(1.0f * ex)
+                    .shadow(0.30f * ex, 2.5f * u, 1.2f * u)
+                    .sheen(0.88f * ex)
+                    .edge(0x000000, 0.35f * ex)
+                    .edgeWidth(0.8f * u)
+                    .accent(CHANNEL_FILL_COLORS[c], (cDrag ? 0.45f : 0.15f) * ex)
+                    .tone(0.75f);
+            v.channelTrack[c] = new Rect(tx0 - 3f * u, bandCenterY - 9f * u, (tx1 - tx0) + 6f * u, 18f * u);
+            v.channelMin[c] = travelMin;
+            v.channelMax[c] = travelMax;
         }
     }
 
@@ -1693,6 +1785,13 @@ public final class SuneMenu {
             if (button != SuneKeys.MOUSE_LEFT) return true;
             // Otherwise close the popover and continue handling this click normally.
         }
+        if (hexEditing != null) {
+            OptionView hv = optionViewMap.get(hexEditing);
+            boolean insideHex = hv != null && hv.hexField != null && hv.hexField.contains(mx, my);
+            if (!insideHex) {
+                finishHexEdit(true, false);
+            }
+        }
         if (button == SuneKeys.MOUSE_RIGHT) {
             OptionView v = findOption(mx, my);
             if (v != null) {
@@ -1773,10 +1872,24 @@ public final class SuneMenu {
                 return true;
             }
             if (option.type() == OptionType.COLOR && v.colorExpanded) {
+                if (option.hasPalettePicker()) {
+                    if (v.hexField != null && v.hexField.contains(mx, my)) {
+                        if (hexEditing != option) beginHexEdit(option);
+                        return true;
+                    }
+                    for (int i = 0; i < COLOR_PRESETS.length; i++) {
+                        if (v.paletteRects[i] != null && v.paletteRects[i].contains(mx, my)) {
+                            clearTextAndKeyState();
+                            searchEditing = false;
+                            option.setValue(COLOR_PRESETS[i]);
+                            config.markDirty();
+                            return true;
+                        }
+                    }
+                }
                 for (int c = 0; c < 3; c++) {
                     if (v.channelTrack[c] != null && v.channelTrack[c].contains(mx, my)) {
-                        editingText = null;
-                        listeningKey = null;
+                        clearTextAndKeyState();
                         searchEditing = false;
                         draggingOption = option;
                         draggingChannel = c;
@@ -1957,6 +2070,61 @@ public final class SuneMenu {
             config.markDirty();
             return true;
         }
+        if (hexEditing != null) {
+            SuneOption option = hexEditing;
+            if (key == SuneKeys.KEY_ESCAPE) {
+                finishHexEdit(false, true);
+                return true;
+            }
+            if (key == SuneKeys.KEY_ENTER || key == SuneKeys.KEY_KP_ENTER || key == SuneKeys.KEY_TAB) {
+                finishHexEdit(true, false);
+                return true;
+            }
+            if (key == SuneKeys.KEY_BACKSPACE || key == SuneKeys.KEY_DELETE) {
+                if (hexSelectAll) {
+                    hexBuffer = "#";
+                    hexCaret = 1;
+                    hexSelectAll = false;
+                    applyHexLive(option);
+                } else if (key == SuneKeys.KEY_BACKSPACE && hexCaret > 0) {
+                    int caret = Math.max(0, Math.min(hexCaret, hexBuffer.length()));
+                    hexBuffer = hexBuffer.substring(0, caret - 1) + hexBuffer.substring(caret);
+                    hexCaret = caret - 1;
+                    applyHexLive(option);
+                } else if (key == SuneKeys.KEY_DELETE && hexCaret < hexBuffer.length()) {
+                    int caret = Math.max(0, Math.min(hexCaret, hexBuffer.length()));
+                    hexBuffer = hexBuffer.substring(0, caret) + hexBuffer.substring(caret + 1);
+                    applyHexLive(option);
+                }
+                return true;
+            }
+            if (key == SuneKeys.KEY_LEFT) {
+                hexSelectAll = false;
+                hexCaret = Math.max(0, hexCaret - 1);
+                return true;
+            }
+            if (key == SuneKeys.KEY_RIGHT) {
+                hexSelectAll = false;
+                hexCaret = Math.min(hexBuffer.length(), hexCaret + 1);
+                return true;
+            }
+            if (key == SuneKeys.KEY_HOME) {
+                hexSelectAll = false;
+                hexCaret = 0;
+                return true;
+            }
+            if (key == SuneKeys.KEY_END) {
+                hexSelectAll = false;
+                hexCaret = hexBuffer.length();
+                return true;
+            }
+            if (key == SuneKeys.KEY_A && (modifiers & SuneKeys.MOD_CONTROL) != 0) {
+                hexSelectAll = true;
+                hexCaret = hexBuffer.length();
+                return true;
+            }
+            return true;
+        }
         if (showcase && !searchEditing && editingText == null && choiceOpenOption == null) {
             if (optQuickToggle > 0 && key == optQuickToggle) {
                 SuneOption glassOpt = showcaseOption("general", "glass_enabled");
@@ -2075,6 +2243,29 @@ public final class SuneMenu {
     }
 
     public boolean charTyped(int codepoint) {
+        if (hexEditing != null) {
+            if (codepoint < 32 || codepoint == 127 || codepoint == 167) return true;
+            char ch = (char) codepoint;
+            boolean hexDigit = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
+            if (ch != '#' && !hexDigit) return true;
+            SuneOption option = hexEditing;
+            String insert = Character.toUpperCase(ch) == ch ? String.valueOf(ch) : String.valueOf(Character.toUpperCase(ch));
+            if (hexSelectAll) {
+                hexBuffer = ch == '#' ? "#" : "#" + insert;
+                hexCaret = hexBuffer.length();
+                hexSelectAll = false;
+            } else {
+                int caret = Math.max(0, Math.min(hexCaret, hexBuffer.length()));
+                if (ch == '#' && caret != 0) return true;
+                String updated = hexBuffer.substring(0, caret) + insert + hexBuffer.substring(caret);
+                String stripped = updated.startsWith("#") ? updated.substring(1) : updated;
+                if (stripped.length() > 6) return true;
+                hexBuffer = updated;
+                hexCaret = caret + 1;
+            }
+            applyHexLive(option);
+            return true;
+        }
         if (searchEditing) {
             if (codepoint < 32 || codepoint == 127 || codepoint == 167) return true;
             if (!Character.isValidCodePoint(codepoint)) return true;
@@ -2141,16 +2332,76 @@ public final class SuneMenu {
     }
 
     private void resetOption(SuneOption option) {
+        if (hexEditing == option) finishHexEdit(false, false);
         option.reset();
         config.markDirty();
         if (editingText == option) textCaret = Math.min(textCaret, option.getString().length());
         setStatus("Reset to default");
     }
 
+    private void beginHexEdit(SuneOption option) {
+        editingText = null;
+        listeningKey = null;
+        searchEditing = false;
+        choiceOpenOption = null;
+        hexEditing = option;
+        hexOriginalRgb = option.getColor();
+        hexBuffer = String.format(Locale.ROOT, "#%06X", hexOriginalRgb);
+        hexCaret = hexBuffer.length();
+        hexSelectAll = true;
+    }
+
+    private void finishHexEdit(boolean commit, boolean restoreOnCancel) {
+        if (hexEditing == null) return;
+        SuneOption option = hexEditing;
+        if (commit) {
+            Integer parsed = parseHexColor(hexBuffer, true);
+            if (parsed != null) {
+                option.setValue(parsed);
+                config.markDirty();
+            }
+        } else if (restoreOnCancel) {
+            option.setValue(hexOriginalRgb);
+            config.markDirty();
+        }
+        hexEditing = null;
+        hexBuffer = "";
+        hexCaret = 0;
+        hexSelectAll = false;
+    }
+
+    private void applyHexLive(SuneOption option) {
+        Integer parsed = parseHexColor(hexBuffer, false);
+        if (parsed != null) {
+            option.setValue(parsed);
+            config.markDirty();
+        }
+    }
+
+    private static Integer parseHexColor(String raw, boolean allowShort) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.startsWith("#")) s = s.substring(1);
+        if (allowShort && s.length() == 3) {
+            StringBuilder expanded = new StringBuilder(6);
+            for (int i = 0; i < 3; i++) {
+                expanded.append(s.charAt(i)).append(s.charAt(i));
+            }
+            s = expanded.toString();
+        }
+        if (s.length() != 6) return null;
+        try {
+            return Integer.parseInt(s, 16) & 0xFFFFFF;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
     private void switchConfig(int index) {
         if (index < 0 || index >= configs.size()) return;
         SuneConfig next = configs.get(index);
         if (next.modId().equals(config.modId())) return;
+        finishHexEdit(true, false);
         editingText = null;
         listeningKey = null;
         draggingOption = null;
@@ -2181,6 +2432,7 @@ public final class SuneMenu {
     }
 
     private void clearRowInteraction() {
+        finishHexEdit(true, false);
         editingText = null;
         listeningKey = null;
         draggingOption = null;
@@ -2193,6 +2445,7 @@ public final class SuneMenu {
     }
 
     private void clearTextAndKeyState() {
+        finishHexEdit(true, false);
         editingText = null;
         listeningKey = null;
     }
@@ -2646,6 +2899,8 @@ public final class SuneMenu {
         Rect keyPill;
         Rect swatch;
         boolean colorExpanded;
+        Rect hexField;
+        final Rect[] paletteRects = new Rect[COLOR_PRESETS.length];
         final Rect[] channelTrack = new Rect[3];
         final float[] channelMin = new float[3];
         final float[] channelMax = new float[3];

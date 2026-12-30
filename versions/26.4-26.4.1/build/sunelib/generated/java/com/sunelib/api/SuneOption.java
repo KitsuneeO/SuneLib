@@ -26,6 +26,7 @@ public final class SuneOption {
     private String suffix = "";
     private List<String> choices = Collections.emptyList();
     private int maxLength = 256;
+    private boolean palettePicker;
     private Consumer<SuneOption> changeListener;
 
     SuneOption(String id, String label, String description, OptionType type, Object defaultValue) {
@@ -67,6 +68,11 @@ public final class SuneOption {
         return this;
     }
 
+    SuneOption palettePicker(boolean enabled) {
+        this.palettePicker = enabled;
+        return this;
+    }
+
     public String id() { return id; }
     public String label() { return label; }
     public String description() { return description; }
@@ -79,6 +85,8 @@ public final class SuneOption {
     public String suffix() { return suffix; }
     public List<String> choices() { return choices; }
     public int maxLength() { return maxLength; }
+    /** True when this colour option uses the opt-in preset palette and hex picker. */
+    public boolean hasPalettePicker() { return palettePicker; }
 
     public boolean isDefault() {
         return Objects.equals(value, defaultValue);

@@ -88,6 +88,19 @@ public final class SunePageBuilder {
         return this;
     }
 
+    /** Colour option with the opt-in preset palette and editable hex field. */
+    public SunePageBuilder paletteColor(String id, String label, String description, int defaultRgb) {
+        return paletteColor(id, label, description, defaultRgb, null);
+    }
+
+    /** Colour option with the opt-in preset palette and editable hex field plus change callback. */
+    public SunePageBuilder paletteColor(String id, String label, String description, int defaultRgb, Consumer<SuneOption> onChange) {
+        add(new SuneOption(id, label, description, OptionType.COLOR, defaultRgb & 0xFFFFFF)
+                .palettePicker(true)
+                .listener(onChange));
+        return this;
+    }
+
     public SunePageBuilder keybind(String id, String label, String description, int defaultKeyCode) {
         return keybind(id, label, description, defaultKeyCode, null);
     }
