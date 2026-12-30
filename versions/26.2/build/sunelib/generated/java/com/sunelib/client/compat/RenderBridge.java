@@ -1,10 +1,10 @@
 package com.sunelib.client.compat;
 
 import com.sunelib.glass.GlassRenderer;
+import com.mojang.blaze3d.opengl.GlTexture;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.blaze3d.textures.GpuTexture;
 import net.minecraft.client.Minecraft;
-
-import java.lang.reflect.Method;
 
 /**
  * Flushes queued glass panels onto the main render target's OpenGL colour texture. Called from
@@ -33,15 +33,11 @@ public final class RenderBridge {
         GlassRenderer.flushPendingTo(textureId, target.width, target.height);
     }
 
-    private static int glTextureId(Object texture) {
-        if (texture == null) return -1;
-        try {
-            Method method = texture.getClass().getMethod("glId");
-            method.setAccessible(true);
-            Object value = method.invoke(texture);
-            return value instanceof Integer id ? id : -1;
-        } catch (Throwable t) {
-            return -1;
+    private static int glTextureId(GpuTexture texture) {
+        // Direct call (not reflection): Fabric remaps GlTexture#glId in production jars.
+        if (texture instanceof GlTexture glTexture) {
+            return glTexture.glId();
         }
+        return -1;
     }
 }

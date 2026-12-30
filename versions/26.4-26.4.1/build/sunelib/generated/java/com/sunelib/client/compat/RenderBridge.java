@@ -2,6 +2,7 @@ package com.sunelib.client.compat;
 
 import com.sunelib.glass.GlassRenderer;
 import com.mojang.blaze3d.pipeline.RenderTarget;
+import com.mojang.renderpearl.api.textures.GpuTexture;
 import net.minecraft.client.Minecraft;
 
 import java.lang.reflect.Method;
@@ -9,7 +10,8 @@ import java.lang.reflect.Method;
 /**
  * Flushes queued glass panels onto the main render target's OpenGL colour texture. Called from
  * the {@code GameRenderer.processBlurEffect} mixin once the vanilla blur has finished, when no
- * render pass is open.
+ * render pass is open. 26.4 made GlTexture package-private, so the public glId() method is
+ * invoked reflectively (26.4 is unobfuscated, so the method name is stable).
  */
 public final class RenderBridge {
     private RenderBridge() {}
@@ -33,7 +35,7 @@ public final class RenderBridge {
         GlassRenderer.flushPendingTo(textureId, target.width, target.height);
     }
 
-    private static int glTextureId(Object texture) {
+    private static int glTextureId(GpuTexture texture) {
         if (texture == null) return -1;
         try {
             Method method = texture.getClass().getMethod("glId");
