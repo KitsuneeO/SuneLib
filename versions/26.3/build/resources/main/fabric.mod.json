@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "id": "sunelib",
+  "version": "1.0.0+26.3",
+  "name": "SuneLib",
+  "description": "A config / utility library for KitsuneeO mods. Third-party notices: see THIRD_PARTY_NOTICES.md (includes MIT-licensed WalksyLib code).",
+  "icon": "assets/sunelib/icon.png",
+  "authors": [
+    "KitsuneeO"
+  ],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.sunelib.client.SuneLibClient"
+    ],
+    "modmenu": [
+      "com.sunelib.client.ModMenuIntegration"
+    ]
+  },
+  "mixins": [
+    {
+      "config": "sunelib.mixins.json"
+    }
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "26.3",
+    "java": ">=25",
+    "modmenu": ">=21.0.0-beta.1"
+  }
+}
